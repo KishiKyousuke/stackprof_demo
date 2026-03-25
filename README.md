@@ -37,7 +37,7 @@ bin/rails server
     "id": 1,
     "title": "Post Title 1",
     "slug": "post-a1b2c3d4e5f6g7h8",
-    "valid_slug": true,
+    "keywords": ["ruby", "rails", "performance"],
     "author": "User 3",
     "comment_count": 5
   }
@@ -67,29 +67,26 @@ end
 - **解決策**: `Post.includes(:user, :comments)` に変更するか、`counter_cache` を使用する
 - **特徴**: SQL発行ログを見れば一目瞭然で気づきやすい「囮」のボトルネック
 
-### 本命ボトルネック: ループ内での正規表現コンパイル
+### 本命ボトルネック: ループ内でのテキスト処理（`extract_keywords`）
 
 ```ruby
 posts.map do |post|
-  # 毎ループ(500回)で正規表現オブジェクトを新規生成・コンパイルしている
-  valid_slug = post.slug.match(/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/) ? true : false
+  keywords = extract_keywords(post.body)  # 500回呼ばれる
+end
+
+def extract_keywords(text)
+  text.downcase
+      .scan(/\b[a-z]{3,}\b/)     # 本文全体をスキャン
+      .reject { |w| STOPWORDS.include?(w) }
+      .tally
+      .max_by(5) { |_, count| count }
+      &.map(&:first) || []
 end
 ```
 
-- **問題**: `/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/` というリテラルはRubyのJITキャッシュが効かない文脈では毎回コンパイルされる。500回ループすれば500回コンパイルが走る
-- **解決策**: 定数として事前に定義する
-
-  ```ruby
-  SLUG_PATTERN = /\A[a-z0-9]+(?:-[a-z0-9]+)*\z/
-
-  def index
-    posts.map do |post|
-      valid_slug = post.slug.match(SLUG_PATTERN) ? true : false
-    end
-  end
-  ```
-
-- **特徴**: コードを一見しただけでは普通の正規表現マッチングに見える。N+1と違ってクエリログには現れないため、**stackprofなどのプロファイラを使わないと発見しにくい**点がポイント
+- **問題**: 500件のPost本文に対して毎回 `scan` → `reject` → `tally` → `max_by` という重いテキスト処理が走る
+- **解決策**: 本文からのキーワード抽出結果をDBに保存してキャッシュするか、バックグラウンドジョブで事前計算する
+- **特徴**: コードを一見すると普通のメソッド呼び出しに見える。N+1と違ってクエリログには現れないため、**stackprofなどのプロファイラを使わないと発見しにくい**点がポイント
 
 ---
 
@@ -153,20 +150,34 @@ stackprof tmp/stackprof.dump --flamegraph > tmp/flamegraph.html
 open tmp/flamegraph.html
 ```
 
-### 4. 実際にAPIを叩いて計測する手順
+### 4. rails runnerで直接計測する（推奨）
+
+HTTPリクエスト経由ではなく、問題のある処理を抽出して直接実行することで、Puma・ミドルウェア・ネットワークI/Oを除外した正確な計測ができます。
+
+```ruby
+# tmp/profile_run.rb
+require 'stackprof'
+
+profile = StackProf.run(mode: :wall, interval: 1000, raw: true) do
+  100.times do
+    posts = Post.all
+    posts.map do |post|
+      post.user
+      post.slug.match(/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/) ? true : false
+      post.comments.count
+    end
+  end
+end
+
+StackProf::Report.new(profile).print_text(false, 30)
+
+FileUtils.mkdir_p('tmp')
+File.open('tmp/stackprof.dump', 'wb') { |f| Marshal.dump(profile, f) }
+```
 
 ```bash
-# 1. サーバーをミドルウェア設定で起動
-bin/rails server
-
-# 2. リクエストを送信（複数回叩くとサンプル数が増えて精度が上がる）
-for i in $(seq 1 10); do curl -s http://localhost:3000/api/v1/posts > /dev/null; done
-
-# 3. dumpファイルを確認
-ls tmp/stackprof-*.dump
-
-# 4. 結果を分析
-stackprof tmp/stackprof-*.dump --text --limit 20
+# サーバー起動不要・rails runner で直接実行
+bin/rails runner tmp/profile_run.rb
 ```
 
 ---
