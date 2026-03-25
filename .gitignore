@@ -1,0 +1,57 @@
+# See https://help.github.com/articles/ignoring-files for more about ignoring files.
+
+# Ignore bundler config.
+/.bundle
+
+# Ignore all environment files (except templates).
+/.env*
+!/.env*.erb
+
+# Ignore all logfiles and tempfiles.
+/log/*
+/tmp/*
+!/log/.keep
+!/tmp/.keep
+
+# Ignore pidfiles, but keep the directory.
+/tmp/pids/*
+!/tmp/pids/
+!/tmp/pids/.keep
+
+# Ignore storage (uploaded files in development and any SQLite databases).
+/storage/*
+!/storage/.keep
+/tmp/storage/*
+!/tmp/storage/
+!/tmp/storage/.keep
+
+/public/assets
+
+# Ignore master key for decrypting credentials and other encrypted files.
+/config/master.key
+/config/credentials/*.key
+
+# Ignore node_modules
+/node_modules
+
+# Ignore Byebug history
+.byebug_history
+
+# Ignore ruby-lsp cache (regenerated per environment)
+/.ruby-lsp
+
+# Ignore Claude Code local data (keep commands/ and skills/ for team sharing)
+/.claude/memory
+
+# Ignore SQLite database files
+/db/*.sqlite3
+/db/*.sqlite3-journal
+/db/*.sqlite3-shm
+/db/*.sqlite3-wal
+
+# Ignore kamal secrets
+.kamal/secrets
+
+# stackprof dump files
+*.dump
+tmp/stackprof-*.dump
