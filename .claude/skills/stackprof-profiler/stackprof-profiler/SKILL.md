@@ -1,13 +1,15 @@
 ---
 name: stackprof-profiler
-description: Use this skill when the user says an endpoint or process "is slow", "has performance issues", "needs profiling", or asks to "measure", "profile", or "benchmark" a Rails endpoint or method. Generates and executes a stackprof measurement script, then interprets the results to identify bottlenecks. Do NOT implement fixes — only measure and interpret.
-version: 1.0.0
+description: Use this skill when the user says an endpoint or process "is slow", "has performance issues", "needs profiling", or asks to "measure", "profile", or "benchmark" a Rails endpoint or method. Reads the relevant controller/service code, extracts the logic into a rails runner script, executes it with stackprof, then interprets the results to identify bottlenecks. Do NOT implement fixes — only measure and interpret.
+version: 2.0.0
 argument-hint: "[エンドポイント名] (例: GET /api/v1/posts)"
 ---
 
 # stackprof プロファイリング Skill
 
-Railsエンドポイントのパフォーマンスをstackprofで計測し、ボトルネックを特定して報告する。
+問題のあるRailsの処理をコードレベルで抽出し、`rails runner` でstackprofを使って計測・ボトルネックを特定する。
+
+HTTPリクエスト経由ではなく、Railsの処理そのものを直接実行することで、Puma・ミドルウェア・ネットワークI/Oを除外した正確な計測を行う。
 
 ## このSkillが発動する条件
 
@@ -22,48 +24,48 @@ Railsエンドポイントのパフォーマンスをstackprofで計測し、ボ
 
 ユーザーが対象を伝えていない場合は確認する。
 
-### 2. 計測スクリプトを生成する
+### 2. 対象のコードを読む
 
-`tmp/profile_run.rb` を以下の内容で作成する（対象パスは置き換えること）：
+対象エンドポイントのコントローラー・サービス・モデルなど関連するコードを読み、計測対象の処理を把握する。
+
+### 3. 計測スクリプトを生成する
+
+`tmp/profile_run.rb` を作成する。`rails runner` で実行するためRailsの環境は自動でロードされる。
+
+**ポイント：**
+- コントローラーのアクションをそのまま呼ぶのではなく、処理の核心部分（モデル操作・サービス呼び出し等）を抽出して記述する
+- 繰り返し回数はN+1など問題が顕在化しやすい100回程度を基本とする
+- 実際のデータに近い条件で実行するため、DBのデータを活用する
 
 ```ruby
-require_relative 'config/environment'
 require 'stackprof'
-require 'net/http'
 
-puts "計測開始..."
+# 【計測対象の処理をここに記述】
+# 例: 対象エンドポイントで行われているクエリや処理を抽出
+#
+# profile = StackProf.run(mode: :wall, interval: 1000, raw: true) do
+#   100.times do
+#     Post.includes(:user).where(published: true).map(&:title)
+#   end
+# end
 
-profile = StackProf.run(mode: :wall, interval: 1000, raw: true) do
-  10.times do
-    Net::HTTP.get(URI('http://localhost:3000/api/v1/posts'))
-  end
-end
-
-# テキスト形式で結果を表示（上位30件）
 StackProf::Report.new(profile).print_text(false, 30)
 
-# ダンプファイルを保存（flame graph用）
 FileUtils.mkdir_p('tmp')
 File.open('tmp/stackprof.dump', 'wb') do |f|
   Marshal.dump(profile, f)
 end
 
 puts "\n✅ ダンプ保存: tmp/stackprof.dump"
-puts "🔥 flame graph生成: bundle exec stackprof --flamegraph tmp/stackprof.dump > tmp/flamegraph.html"
-```
-
-### 3. Railsサーバーが起動していることを確認する
-
-起動していない場合は案内する：
-
-```bash
-bin/rails server -d -p 3000
+puts "flame graph生成: bundle exec stackprof --flamegraph tmp/stackprof.dump > tmp/flamegraph.html"
 ```
 
 ### 4. 計測スクリプトを実行する
 
+`rails runner` を使うことでRails環境がロードされた状態で直接実行できる。サーバーの起動は不要。
+
 ```bash
-bundle exec ruby tmp/profile_run.rb
+bin/rails runner tmp/profile_run.rb
 ```
 
 ### 5. 結果を解釈して報告する
@@ -94,3 +96,4 @@ bundle exec ruby tmp/profile_run.rb
 
 - **改善の実装は絶対にしない**。このSkillの役割は「計測と解釈」のみ
 - 推測ではなく計測結果に基づいて報告すること
+- HTTPリクエスト経由（Net::HTTP等）は使わない。`rails runner` で処理を直接実行すること
